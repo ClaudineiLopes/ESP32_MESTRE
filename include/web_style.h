@@ -2,8 +2,6 @@
 
 #include <Arduino.h>
 
-// Folha de estilos embutida no firmware para renderizar o painel web.
-// Ela define layout, cores, estados dos switches e comportamento responsivo.
 const char WEB_STYLE[] PROGMEM = R"rawliteral(
 :root {
   color-scheme: light;

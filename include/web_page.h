@@ -3,17 +3,14 @@
 #include <stdio.h>
 #include "devices.h"
 
-// Escapa caracteres HTML para evitar quebrar a página ao incluir nomes e cômodos
-// vindos de configurações ou dados do módulo.
-// Retorna uma String com os caracteres escapados, como &lt; para < e &gt; para >.
-inline String escapeHtml(const char *value) 
+inline String escapeHtml(const char *value) //
 {
-  String escaped;
+  String escaped; //
   if (value == nullptr) 
   {
     return escaped;
   }
-  // Reserva espaço suficiente para a String escapada, evitando realocações desnecessárias.
+
   for (const char *cursor = value; *cursor != '\0'; ++cursor) 
   {
     switch (*cursor) {
@@ -28,34 +25,25 @@ inline String escapeHtml(const char *value)
   return escaped;
 }
 
-// Cria a linha visual de um dispositivo no painel.
-// O parâmetro isSlave diferencia controles do módulo mestre e do escravo,
-// incluindo IDs diferentes e estado inicial "Indisponível" para módulos offline.
-inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSlave, uint8_t slaveId) 
+inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSlave, uint8_t slaveId)
 {
   char pin[4];
   char module[4];
   char controlId[24];
   char stateId[24];
-  // Garante que os IDs e pinos sejam convertidos para strings corretamente, evitando problemas de formatação.
   snprintf(pin, sizeof(pin), "%u", static_cast<unsigned>(device.pin));
-  // Converte o ID do módulo escravo para string, se aplicável.
   snprintf(module, sizeof(module), "%u", static_cast<unsigned>(slaveId));
   
   if (isSlave) 
   {
-    // Gera o ID do controle para o dispositivo escravo, garantindo que seja único e consistente.
     snprintf(controlId, sizeof(controlId), "control_e%s_p%s", module, pin);
-    // Gera o ID do estado para o dispositivo escravo, garantindo que seja único e consistente.
     snprintf(stateId, sizeof(stateId), "state_e%s_p%s", module, pin);
   } else 
   {
-    // Gera o ID do controle para o dispositivo mestre, garantindo que seja único e consistente.
     snprintf(controlId, sizeof(controlId), "control_m%s", pin);
-    // Gera o ID do estado para o dispositivo mestre, garantindo que seja único e consistente.
     snprintf(stateId, sizeof(stateId), "state_m%s", pin);
   }
-  //
+  
   String ariaLabel;
   ariaLabel.reserve(64);
   ariaLabel += device.room;
@@ -63,11 +51,12 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
   ariaLabel += device.name;
   ariaLabel += F(", GPIO ");
   ariaLabel += pin;
-  //
-  html += F("<div class=\"device-row\"><div class=\"device-meta\"><span class=\"room\">");
+
+  html += F("<div class=\"device-row\"><div class=\"device-meta\"><span class=\"room\">");//
   html += escapeHtml(device.room);
   html += F("</span><span class=\"device-name\">");
   html += escapeHtml(device.name);
+  html += F("</span><span class=\"device-pin\">");
   html += F("<span class=\"pin\">GPIO ");
   html += pin;
   html += F("</span></span></div><div class=\"device-control\"><span class=\"state\" id=\"");
@@ -77,7 +66,6 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
   html += F("</span>");
   if (isSlave && device.mode == DeviceMode::Pulse) {
     html += F("<button id=\"");
-    html += controlId;
     html += F("\" type=\"button\" class=\"pulse-button slave-control slave-pulse-control\" data-pin=\"");
     html += pin;
     html += F("\" data-module=\"");
@@ -93,7 +81,7 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
     html += F(", this)\">Acionar pulso</button></div></div>");
   } else {
     html += F("<label class=\"switch\"><input id=\"");
-    html += controlId;
+    html += controlId; //TESTE
     html += F("\" type=\"checkbox\" data-pin=\"");
     html += pin;
     html += F("\" aria-label=\"");
@@ -114,9 +102,6 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
   }
 }
 
-// Monta o HTML completo do painel.
-// Ele renderiza o módulo mestre, os módulos escravos e cada switch de controle
-// com estado inicial e identificadores usados pelo JavaScript para atualizar o painel.
 inline String buildDashboardHtml() {
   String html;
   size_t slaveDeviceCount = 0;
@@ -158,56 +143,36 @@ inline String buildDashboardHtml() {
   }
 
   html += F("</div></section>");
-  // Renderiza cada módulo escravo com seus dispositivos, estado inicial e identificadores únicos.
   for (size_t module = 0; module < SLAVE_MODULE_COUNT; ++module) {
     const SlaveConfig &slave = SLAVE_MODULES[module];
-    // Cria a seção do módulo escravo com cabeçalho, estado inicial OFFLINE e lista de dispositivos.
     html += F("<section class=\"card module-card\" data-module=\"");
-    // Adiciona o ID do módulo escravo à seção para referência no JavaScript.
     html += static_cast<unsigned>(slave.id);
-    // Adiciona o atributo aria-labelledby para associar o cabeçalho do módulo ao conteúdo da seção.
     html += F("\" aria-labelledby=\"module-heading-");
-    // Fecha a tag de abertura da seção do módulo escravo.
     html += static_cast<unsigned>(slave.id);
-    // Adiciona o ID do cabeçalho do módulo escravo para referência no atributo aria-labelledby.
     html += F("\"><header class=\"card-header\"><div><h2 id=\"module-heading-");
-    // Adiciona o endereço IP do módulo escravo ao cabeçalho da seção.  
     html += static_cast<unsigned>(slave.id);
-    // Adiciona o endereço IP do módulo escravo ao cabeçalho da seção.
     html += F("\">Garagem ");
-    // Adiciona o ID do módulo escravo ao cabeçalho da seção.
-    //html += static_cast<unsigned>(slave.id);
-
-    // Adiciona o endereço IP do módulo escravo ao cabeçalho da seção.
-    //html += F("</h2><p class=\"module-ip\">");
-    //html += slave.ip.toString();
-
-    // Adiciona o ID do módulo escravo ao atributo id do span que exibe o estado do módulo.
     html += F("</p></div><span class=\"badge\" id=\"module_status_");
     html += static_cast<unsigned>(slave.id);
     html += F("\" role=\"status\">OFFLINE</span></header><div class=\"device-list\">");
-    
+
     for (size_t device = 0; device < slave.devices.size(); ++device) {
       appendDeviceRow(html, slave.devices[device], true, slave.id);
     }
     html += F("</div></section>");
   }
-  // Adiciona o rodapé com informações de copyright e link para contato via WhatsApp.
   html += F(R"rawliteral(
-
     <footer class="footer">
-    <div class="footer-content">
-        <!-- Lado Esquerdo -->
-        <small class="footer-text">&copy; 2025 CAL Company, Inc</small>
-        
-        <!-- Lado Direito -->
-        <div class="footer-links">
-            <small class="footer-text">Contato: </small>
-            <a class="footer-link" href="https://wa.me" aria-label="WhatsApp" target="_blank"><i class="bi bi-whatsapp"></i></a>
-        </div>
-    </div>
-</footer>
-
+      <div class="footer-content">
+          <!-- Lado Esquerdo -->
+          <small class="footer-text">&copy; 2025 CAL Company, Inc</small>
+          <!-- Lado Direito -->
+          <div class="footer-links">
+              <small class="footer-text">Contato: </small>
+              <a class="footer-link" href="https://wa.me" aria-label="WhatsApp" target="_blank"><i class="bi bi-whatsapp"></i></a>
+          </div>
+      </div>
+    </footer>
   
   </main>
   <script src="/app.js" defer></script>
