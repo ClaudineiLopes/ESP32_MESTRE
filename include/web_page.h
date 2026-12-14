@@ -66,6 +66,7 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
   html += F("</span>");
   if (isSlave && device.mode == DeviceMode::Pulse) {
     html += F("<button id=\"");
+    html += controlId;
     html += F("\" type=\"button\" class=\"pulse-button slave-control slave-pulse-control\" data-pin=\"");
     html += pin;
     html += F("\" data-module=\"");
@@ -102,6 +103,27 @@ inline void appendDeviceRow(String &html, const DeviceConfig &device, bool isSla
   }
 }
 
+inline void appendSlaveCard(String &html, const SlaveConfig &slave) {
+  html += F("<section class=\"card module-card\" data-module=\"");
+  html += static_cast<unsigned>(slave.id);
+  html += F("\" aria-labelledby=\"module-heading-");
+  html += static_cast<unsigned>(slave.id);
+  html += F("\"><header class=\"card-header\"><div><h2 id=\"module-heading-");
+  html += static_cast<unsigned>(slave.id);
+  html += F("\">Módulo escravo ");
+  html += static_cast<unsigned>(slave.id);
+  html += F("</h2><p class=\"module-ip\">");
+  html += slave.ip.toString();
+  html += F("</p></div><span class=\"badge\" id=\"module_status_");
+  html += static_cast<unsigned>(slave.id);
+  html += F("\" role=\"status\">OFFLINE</span></header><div class=\"device-list\">");
+
+  for (size_t device = 0; device < slave.devices.size(); ++device) {
+    appendDeviceRow(html, slave.devices[device], true, slave.id);
+  }
+  html += F("</div></section>");
+}
+
 inline String buildDashboardHtml() {
   String html;
   size_t slaveDeviceCount = 0;
@@ -118,9 +140,6 @@ inline String buildDashboardHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f3f5f8">
   <title>Painel de automação residencial</title>
-  <link rel="icon" type="image/svg+xml" href="https://cdn-icons-png.flaticon.com/128/3917/3917032.png"> 
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -144,22 +163,7 @@ inline String buildDashboardHtml() {
 
   html += F("</div></section>");
   for (size_t module = 0; module < SLAVE_MODULE_COUNT; ++module) {
-    const SlaveConfig &slave = SLAVE_MODULES[module];
-    html += F("<section class=\"card module-card\" data-module=\"");
-    html += static_cast<unsigned>(slave.id);
-    html += F("\" aria-labelledby=\"module-heading-");
-    html += static_cast<unsigned>(slave.id);
-    html += F("\"><header class=\"card-header\"><div><h2 id=\"module-heading-");
-    html += static_cast<unsigned>(slave.id);
-    html += F("\">Garagem ");
-    html += F("</p></div><span class=\"badge\" id=\"module_status_");
-    html += static_cast<unsigned>(slave.id);
-    html += F("\" role=\"status\">OFFLINE</span></header><div class=\"device-list\">");
-
-    for (size_t device = 0; device < slave.devices.size(); ++device) {
-      appendDeviceRow(html, slave.devices[device], true, slave.id);
-    }
-    html += F("</div></section>");
+    appendSlaveCard(html, SLAVE_MODULES[module]);
   }
   html += F(R"rawliteral(
     <footer class="footer">
@@ -169,14 +173,13 @@ inline String buildDashboardHtml() {
           <!-- Lado Direito -->
           <div class="footer-links">
               <small class="footer-text">Contato: </small>
-              <a class="footer-link" href="https://wa.me" aria-label="WhatsApp" target="_blank"><i class="bi bi-whatsapp"></i></a>
+              <a class="footer-link" href="https://wa.me" aria-label="WhatsApp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
           </div>
       </div>
     </footer>
   
   </main>
   <script src="/app.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
 </body>
 </html>)rawliteral");
   return html;

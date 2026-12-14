@@ -13,18 +13,20 @@ disponibilidade e lê dois botões físicos com debounce de 50 ms.
 Veja o [diagrama de blocos da programação](./DIAGRAMA_BLOCOS.md) para o fluxo
 completo do firmware, painel web e comunicação com os escravos.
 Para visualizar as dependências entre arquivos e o fluxo de compilação, consulte
-o [mapa de dependências (PNG)](./MAPA_DEPENDENCIAS.png) ou a
-[versão para PowerPoint](./MAPA_DEPENDENCIAS.pptx).
+o [mapa de dependências (PNG)](./MAPA_DEPENDENCIAS.png).
 
 ## Arquivos do projeto
 
 - `src/main.cpp`: único arquivo-fonte do firmware.
 - `include/config.h`: credenciais e configuração de rede/autenticação.
+- `include/config_validation.h`: validação de GPIOs de saída e duplicidades.
 - `include/devices.h`: nomes, cômodos, GPIOs e lista de módulos escravos.
 - `include/web_page.h`: estrutura HTML e geração das linhas do painel.
 - `include/web_style.h`: CSS responsivo e estados de foco/acessibilidade.
 - `include/web_script.h`: JavaScript para sincronização e envio de comandos.
 - `platformio.ini`: placa e framework usados no build.
+- `.github/workflows/firmware.yml`: testes nativos e build do firmware em CI.
+- `test/`: testes nativos das regras de GPIO e dos cartões HTML.
 - `data/`: pasta reservada ao filesystem SPIFFS do PlatformIO; normalmente fica vazia,
   porque a interface web é servida diretamente do firmware.
 
@@ -52,12 +54,12 @@ endereço IP:
 ```cpp
 const std::vector<SlaveConfig> SLAVE_MODULES = {
     {101, IPAddress(192, 168, 1, 101), {
-        {2, "Quarto", "Iluminação"},
-        {4, "Quarto", "Televisão"},
+        {2, "Quarto", "Iluminação", DeviceMode::Toggle, 0},
+        {4, "Quarto", "Televisão", DeviceMode::Toggle, 0},
     }},
     {102, IPAddress(192, 168, 1, 102), {
-        {5, "Quarto", "Iluminação"},
-        {6, "Quarto", "Garagem"},
+        {5, "Quarto", "Iluminação", DeviceMode::Toggle, 0},
+        {6, "Quarto", "Garagem", DeviceMode::Toggle, 0},
     }},
 };
 ```
@@ -68,18 +70,24 @@ Para operar sem escravos, deixe a lista vazia:
 const std::vector<SlaveConfig> SLAVE_MODULES = {};
 ```
 
-Cada ID deve ser único e corresponder ao último octeto do IP configurado. Para
-incluir ou remover módulos, edite essa lista; para alterar os controles de um
-módulo, edite sua lista `devices`. O estado e os horários de comunicação são
-dimensionados com base nas configurações de cada módulo.
+Cada ID deve ser único e corresponder ao último octeto do IP configurado. O
+firmware valida essa regra, os IPs duplicados e os GPIOs de saída repetidos ou
+incompatíveis com o ESP32; diante de configuração inválida, registra o problema
+no Serial e não inicia o servidor. Para incluir ou remover módulos, edite essa
+lista; para alterar os controles de um módulo, edite sua lista `devices`. O
+estado e os horários de comunicação são dimensionados com base nas configurações
+de cada módulo.
 
 ## Hardware
 
 Os GPIOs de controle são os definidos em `MASTER_DEVICES` e nas listas
 `devices` de cada entrada de `SLAVE_MODULES`.
 Os sensores touch locais usam GPIO 12 e 14 como entrada e alternam as saídas
-GPIO 25 e 26, respectivamente, com debounce de 50 ms. Confira as restrições de
-GPIO da placa ESP32 usada antes de alterar as listas.
+GPIO 25 e 26, respectivamente, com debounce de 50 ms. As saídas 25 e 26 são
+inicializadas em nível baixo. GPIO 12 também é pino de strap de boot em placas
+ESP32 clássicas: confira o esquema da placa e o circuito conectado, e valide
+reinicializações com o hardware final. O aviso do firmware não substitui esse
+teste elétrico. Confira as restrições da placa antes de alterar as listas.
 
 ## API HTTP
 
@@ -89,14 +97,20 @@ GPIO da placa ESP32 usada antes de alterar as listas.
   de um dispositivo local.
 - `POST /api/slave/toggle`, formulário `esp=<id>&pino=<gpio>`: o mestre encaminha
   o comando ao escravo pela rota `POST /toggle`, enviando `pino=<gpio>` no corpo.
+- `POST /api/slave/pulse`, formulário `esp=<id>&pino=<gpio>`: para uma saída
+  configurada como `DeviceMode::Pulse`, encaminha `POST /pulse` ao escravo com
+  `pino` e `duracao` definidos na configuração do mestre (de 1 a 10000 ms).
 - `POST /api/slave/status`, parâmetros
   `esp=<id>&pino=<gpio>&status=<0|1>` no corpo: registra o estado comunicado pelo escravo.
   A rota `/updateSlaveStatus` continua disponível como alias para compatibilidade.
 
-O endpoint remoto `POST /toggle` do escravo deve responder com HTTP 2xx quando
-aceitar o comando. Os escravos reportam periodicamente seus estados ao mestre
-por `POST /updateSlaveStatus`; após 5 segundos sem atualização, o painel os
-mostra como offline e desabilita seus controles.
+Os endpoints remotos `POST /toggle` e `POST /pulse` do escravo devem responder
+com HTTP 2xx quando aceitarem o comando. O encaminhamento é síncrono; o mestre
+recusa imediatamente comandos remotos quando está desconectado do Wi-Fi e usa
+timeouts de 500 ms para conexão e 750 ms para resposta. Os escravos reportam
+periodicamente seus estados ao mestre por `POST /updateSlaveStatus`; após
+5 segundos sem atualização, o painel os mostra como offline e desabilita seus
+controles.
 
 Exemplo de resposta de status para um módulo configurado:
 
@@ -134,17 +148,33 @@ navegador. O navegador solicitará usuário e senha por HTTP Basic.
 A interface não depende da imagem SPIFFS: os recursos HTML, CSS e JavaScript são
 embutidos no firmware. A pasta `data/` é mantida para compatibilidade com o
 PlatformIO e pode receber arquivos futuros, mas não é necessária para o painel
-atual.
+atual. Os arquivos de estilo e script próprios são servidos pelo mestre sem
+dependência de CDN; o link textual de contato, se usado, ainda requer internet.
 
 Todas as rotas do mestre, incluindo os relatórios dos escravos, exigem autenticação.
-O mestre encaminha a mesma autenticação ao endpoint remoto `/toggle` do módulo
-escravo. Para que o controle funcione, os valores de `WEB_AUTH_USERNAME` e
-`WEB_AUTH_PASSWORD` devem ser iguais em todos os módulos que reportam status ao
-mestre.
+O mestre encaminha a mesma autenticação aos endpoints remotos `/toggle` e
+`/pulse` do módulo escravo. Para que o controle funcione, os valores de
+`WEB_AUTH_USERNAME` e `WEB_AUTH_PASSWORD` devem ser iguais em todos os módulos
+que reportam status ao mestre.
 
 HTTP Basic não criptografa o tráfego. Use somente em uma rede confiável e não
 exponha o servidor diretamente à internet; para acesso externo, use uma VPN ou
 uma camada HTTPS apropriada.
+
+## Testes e compilação automatizada
+
+Com PlatformIO instalado, execute os testes nativos e compile o firmware:
+
+```sh
+pio test -e native
+pio run -e esp32dev
+```
+
+O workflow do GitHub Actions executa os dois comandos em cada push e pull
+request. A plataforma Espressif32 está fixada na versão `7.1.3` para tornar os
+builds mais reproduzíveis. Os testes nativos cobrem validação de GPIO e geração
+de cartões para múltiplos módulos; a compilação não substitui a validação do
+circuito em hardware.
 
 
 Read , lines 1 to 260

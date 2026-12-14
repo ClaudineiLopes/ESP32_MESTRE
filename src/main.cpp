@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "config.h"
+#include "config_validation.h"
 #include "devices.h"
 #include "web_page.h"
 #include "web_script.h"
@@ -32,6 +33,8 @@ const uint16_t touchThreshold = 40U;
 const unsigned long connectionTimeoutMs = 5000UL;
 const unsigned long debounceMs = 50UL;
 const uint32_t maxSlavePulseMs = 10000UL;
+const uint16_t slaveConnectTimeoutMs = 500U;
+const uint16_t slaveResponseTimeoutMs = 750U;
 
 bool lastButton12 = false;
 bool lastButton14 = false;
@@ -56,6 +59,88 @@ int findSlaveIndex(int id) {
     }
   }
   return -1;
+}
+
+bool sameIpAddress(const IPAddress &left, const IPAddress &right) {
+  for (size_t octet = 0; octet < 4; ++octet) {
+    if (left[octet] != right[octet]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validateConfiguration() {
+  if (!hasValidUniqueOutputPins(MASTER_DEVICES, MASTER_DEVICE_COUNT)) {
+    Serial.println(F("Configuracao invalida: GPIO mestre duplicado ou nao utilizavel como saida."));
+    return false;
+  }
+  for (size_t device = 0; device < MASTER_DEVICE_COUNT; ++device) {
+    const DeviceConfig &config = MASTER_DEVICES[device];
+    if (config.room == nullptr || config.name == nullptr ||
+        config.room[0] == '\0' || config.name[0] == '\0' ||
+        config.mode != DeviceMode::Toggle || config.pulseMs != 0) {
+      Serial.printf("Configuracao invalida: metadados ou modo do GPIO mestre %u.\n",
+                    static_cast<unsigned>(config.pin));
+      return false;
+    }
+  }
+  if (!hasUniqueSlaveIds(SLAVE_MODULES, SLAVE_MODULE_COUNT)) {
+    Serial.println(F("Configuracao invalida: ID de escravo duplicado."));
+    return false;
+  }
+
+  for (size_t module = 0; module < SLAVE_MODULE_COUNT; ++module) {
+    const SlaveConfig &slave = SLAVE_MODULES[module];
+    if (!isValidSlaveId(slave.id, slave.ip[3])) {
+      Serial.printf("Configuracao invalida: ID %u deve corresponder ao ultimo octeto do IP.\n",
+                    static_cast<unsigned>(slave.id));
+      return false;
+    }
+    if (sameIpAddress(slave.ip, masterIp)) {
+      Serial.printf("Configuracao invalida: IP do escravo %u conflita com o mestre.\n",
+                    static_cast<unsigned>(slave.id));
+      return false;
+    }
+    if (!hasValidUniqueOutputPins(slave.devices, slave.devices.size())) {
+      Serial.printf("Configuracao invalida: GPIO duplicado ou nao utilizavel no escravo %u.\n",
+                    static_cast<unsigned>(slave.id));
+      return false;
+    }
+
+    for (size_t device = 0; device < slave.devices.size(); ++device) {
+      const DeviceConfig &config = slave.devices[device];
+      if (config.room == nullptr || config.name == nullptr ||
+          config.room[0] == '\0' || config.name[0] == '\0' ||
+          (config.mode != DeviceMode::Toggle && config.mode != DeviceMode::Pulse)) {
+        Serial.printf("Configuracao invalida: metadados ou modo no escravo %u.\n",
+                      static_cast<unsigned>(slave.id));
+        return false;
+      }
+      if (config.mode == DeviceMode::Toggle && config.pulseMs != 0) {
+        Serial.printf("Configuracao invalida: modo toggle com duracao de pulso no escravo %u, GPIO %u.\n",
+                      static_cast<unsigned>(slave.id),
+                      static_cast<unsigned>(config.pin));
+        return false;
+      }
+      if (config.mode == DeviceMode::Pulse &&
+          (config.pulseMs == 0 || config.pulseMs > maxSlavePulseMs)) {
+        Serial.printf("Configuracao invalida: pulso fora do intervalo no escravo %u, GPIO %u.\n",
+                      static_cast<unsigned>(slave.id),
+                      static_cast<unsigned>(config.pin));
+        return false;
+      }
+    }
+
+    for (size_t previous = 0; previous < module; ++previous) {
+      if (sameIpAddress(SLAVE_MODULES[previous].ip, slave.ip)) {
+        Serial.printf("Configuracao invalida: IP de escravo duplicado (%s).\n",
+                      slave.ip.toString().c_str());
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 bool parseIntegerArgument(const char *name, int &value) {
@@ -220,6 +305,10 @@ void handleSlaveCommand(bool pulse){
     sendError(503, "Configure uma duração de pulso entre 1 e 10000 ms.");
     return;
   }
+  if (WiFi.status() != WL_CONNECTED) {
+    sendError(503, "O mestre está desconectado do Wi-Fi.");
+    return;
+  }
   HTTPClient remote;
   String url;
   url.reserve(64);
@@ -230,8 +319,8 @@ void handleSlaveCommand(bool pulse){
     sendError(502, "Não foi possível iniciar a comunicação com o escravo.");
     return;
   }
-  remote.setConnectTimeout(1500);
-  remote.setTimeout(2000);
+  remote.setConnectTimeout(slaveConnectTimeoutMs);
+  remote.setTimeout(slaveResponseTimeoutMs);
   remote.setAuthorization(WEB_AUTH_USERNAME, WEB_AUTH_PASSWORD);
   remote.addHeader("Content-Type", "application/x-www-form-urlencoded");
   String payload;
@@ -328,12 +417,24 @@ void maintainWiFi() {
 void setup() 
 {
   Serial.begin(115200);
+  if (!validateConfiguration()) {
+    Serial.println(F("Servidor nao iniciado. Corrija include/devices.h e reinicie."));
+    while (true) {
+      delay(1000);
+    }
+  }
+
   for (size_t i = 0; i < MASTER_DEVICE_COUNT; ++i) {
     pinMode(MASTER_DEVICES[i].pin, OUTPUT);
   }
 
+  pinMode(25, OUTPUT);
+  digitalWrite(25, LOW);
+  pinMode(26, OUTPUT);
+  digitalWrite(26, LOW);
   pinMode(button12, INPUT);
   pinMode(button14, INPUT);
+  Serial.println(F("Aviso: GPIO 12 e pino de strap de boot em ESP32 classico; valide o circuito e os reinicios."));
   slaveStates.resize(SLAVE_MODULE_COUNT);
   for (size_t i = 0; i < SLAVE_MODULE_COUNT; ++i) {
     slaveStates[i].assign(SLAVE_MODULES[i].devices.size(), 0);

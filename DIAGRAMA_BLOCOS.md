@@ -9,6 +9,7 @@ flowchart TD
     DEV["devices.h<br/>GPIOs, dispositivos e módulos escravos"]
     UI["web_page.h, web_script.h e web_style.h<br/>HTML, JavaScript e CSS embutidos"]
     FW["src/main.cpp<br/>Firmware do ESP32 mestre"]
+    VALID["Validar configuração<br/>GPIOs, IDs e IPs"]
     BROWSER["Navegador<br/>Painel de automação"]
     SLAVES["Módulos escravos<br/>IP e ID definidos em devices.h"]
     GPIO["Saídas GPIO do mestre"]
@@ -24,15 +25,17 @@ flowchart TD
 
     subgraph START["Inicialização — setup()"]
         S1["Serial 115200"]
-        S2["Configurar saídas locais<br/>MASTER_DEVICES como OUTPUT"]
+        S0["Validar configuração<br/>parar em caso de erro"]
+        S2["Configurar saídas locais<br/>MASTER_DEVICES, GPIO 25 e 26"]
         S3["Preparar touch<br/>GPIO 12 e 14 como INPUT"]
         S4["Inicializar estados e timestamps<br/>dos módulos escravos"]
         S5["Configurar Wi-Fi em modo estação<br/>e IP fixo"]
         S6["Registrar rotas HTTP"]
         S7["Iniciar servidor na porta 80"]
-        S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
+        S1 --> S0 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
     end
     FW --> START
+    VALID --> S0
 
     subgraph CYCLE["Execução contínua — loop()"]
         L1["Atender clientes HTTP"]
@@ -56,6 +59,7 @@ flowchart TD
         STATUS["GET /api/status<br/>ou /status"]
         MASTER["POST /api/master/toggle"]
         SLAVE["POST /api/slave/toggle"]
+        PULSE["POST /api/slave/pulse"]
         REPORT["POST /api/slave/status<br/>ou /updateSlaveStatus"]
         NOTFOUND["Rota desconhecida<br/>HTTP 404"]
 
@@ -66,6 +70,7 @@ flowchart TD
         ROUTE -->|"/api/status"| STATUS
         ROUTE -->|"/api/master/toggle"| MASTER
         ROUTE -->|"/api/slave/toggle"| SLAVE
+        ROUTE -->|"/api/slave/pulse"| PULSE
         ROUTE -->|"/api/slave/status"| REPORT
         ROUTE -->|outra| NOTFOUND
     end
@@ -85,13 +90,21 @@ flowchart TD
     WRITE_M --> GPIO
     WRITE_M --> OK_M["HTTP 200"]
 
-    SLAVE --> VALID_S{"ID e GPIO<br/>configurados?"}
+    SLAVE --> VALID_S{"ID e GPIO<br/>configurados e modo toggle?"}
     VALID_S -->|Não| ERR400
     VALID_S -->|Sim| FORWARD["Enviar POST /toggle<br/>com pino no corpo<br/>ao IP do escravo"]
     FORWARD --> REMOTE{"Resposta do escravo<br/>HTTP 2xx?"}
     REMOTE -->|Sim| OK_S["HTTP 200"]
     REMOTE -->|Não| ERR502["HTTP 502<br/>falha de comunicação"]
     FORWARD --> SLAVES
+
+    PULSE --> VALID_P{"ID, GPIO e modo<br/>pulso configurados?"}
+    VALID_P -->|Não| ERR400
+    VALID_P -->|Sim| FORWARD_P["Encaminhar POST /pulse<br/>com pino e duração configurada<br/>timeouts: 500/750 ms"]
+    FORWARD_P --> REMOTE_P{"Resposta do escravo<br/>HTTP 2xx?"}
+    REMOTE_P -->|Sim| OK_P["HTTP 200"]
+    REMOTE_P -->|Não| ERR502
+    FORWARD_P --> SLAVES
 
     REPORT --> VALID_R{"ID, GPIO e status<br/>0/1 válidos?"}
     VALID_R -->|Não| ERR400
@@ -111,9 +124,10 @@ flowchart TD
         OFFLINE{"Escravo online?"}
         DISABLE["Exibir indisponível<br/>e desabilitar switches"]
         ENABLE["Habilitar switches<br/>e mostrar estados reportados"]
-        TOGGLE{"Usuário altera um switch"}
+        TOGGLE{"Usuário altera um switch ou aciona pulso"}
         LOCALCMD["POST /api/master/toggle<br/>pino e status desejado"]
         REMOTECMD["POST /api/slave/toggle<br/>ID e GPIO"]
+        PULSECMD["POST /api/slave/pulse<br/>ID e GPIO"]
         RESULT{"Comando teve sucesso?"}
         FEEDBACK["Mostrar sucesso"]
         ROLLBACK["Restaurar estado anterior<br/>e mostrar erro"]
@@ -125,8 +139,10 @@ flowchart TD
         ENABLE --> TOGGLE
         TOGGLE -->|"Controle local"| LOCALCMD
         TOGGLE -->|"Controle remoto"| REMOTECMD
+        TOGGLE -->|"Saída de pulso"| PULSECMD
         LOCALCMD --> RESULT
         REMOTECMD --> RESULT
+        PULSECMD --> RESULT
         RESULT -->|Sim| FEEDBACK
         RESULT -->|Não| ROLLBACK
         FEEDBACK --> POLL
@@ -136,8 +152,10 @@ flowchart TD
     POLL --> STATUS
     LOCALCMD --> MASTER
     REMOTECMD --> SLAVE
+    PULSECMD --> PULSE
     OK_M --> RESULT
     OK_S --> RESULT
+    OK_P --> RESULT
     ERR400 --> RESULT
     ERR502 --> RESULT
 ```
@@ -147,10 +165,12 @@ flowchart TD
 - `src/main.cpp`: inicialização, loop, servidor HTTP, autenticação, estados,
   GPIOs e comunicação com escravos.
 - `include/config.h`: rede Wi-Fi, IP fixo e credenciais.
+- `include/config_validation.h`: validação de GPIOs e identificadores.
 - `include/devices.h`: dispositivos locais/remotos e endereços dos escravos.
 - `include/web_page.h`: geração do HTML do painel.
 - `include/web_script.h`: atualização dos estados e envio de comandos.
 - `include/web_style.h`: apresentação e responsividade do painel.
 
 Os GPIOs 25 e 26 são alternados pelos sensores touch do mestre; os demais
-dispositivos locais são definidos em `MASTER_DEVICES`.
+dispositivos locais são definidos em `MASTER_DEVICES`. GPIO 12 também é pino de
+strap de boot em ESP32 clássicos; valide o circuito e os reinícios na placa real.
